@@ -41,7 +41,7 @@ GitHub 下载的 ZIP 可以先在本机解压，保留其版本目录。新安�
 
 ```powershell
 scp .\README.md ubuntu@192.168.1.60:/home/panhe/piper-prompt-web/
-scp .\deployment\run_piper_ph_tmux.bash .\deployment\run_piper_prompt_web.bash .\deployment\piper_prompt_web.py .\deployment\PIPER_PROMPT_WEB.md ubuntu@192.168.1.60:/home/panhe/piper-prompt-web/deployment/
+scp .\deployment\run_piper_ph_tmux.bash .\deployment\run_piper_prompt_web.bash .\deployment\piper_prompt_web.py .\deployment\piper_prompt_web.html .\deployment\PIPER_PROMPT_WEB.md ubuntu@192.168.1.60:/home/panhe/piper-prompt-web/deployment/
 scp .\docs\COLD_START.md .\docs\HANDOFF.md .\docs\TAKEOVER_CHECK.md .\docs\ACCESS_AND_TRANSFER.md ubuntu@192.168.1.60:/home/panhe/piper-prompt-web/docs/
 ```
 

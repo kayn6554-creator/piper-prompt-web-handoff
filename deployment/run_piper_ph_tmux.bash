@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-if [[ ${1:-} == --backend ]]; then
+if [[ ${1:-} == --backend || ${1:-} == --backend-managed ]]; then
     cd /home/kaiz/ros2_ws/measurement-tools
     backend_pids=()
     stop_backend() {
@@ -20,12 +20,16 @@ if [[ ${1:-} == --backend ]]; then
         env --default-signal=INT,QUIT setsid bash "$@" </dev/null &
         backend_pids+=("$!")
     }
-    start_backend deployment/start_ros2_arm_feedback.bash --left-only
+    if [[ "$1" == --backend ]]; then
+        start_backend deployment/start_ros2_arm_feedback.bash --left-only
+    fi
     start_backend deployment/start_ros2_cameras.bash --left-only
     start_backend deployment/run_ros2_recovery_proxy.bash --left-only
     start_backend deployment/run_ros2_observation_relay.bash --left-only
-    start_backend deployment/run_ros2_vla_client.bash --left-only \
-        --server-host 172.16.11.115 --server-port 5699
+    if [[ "$1" == --backend ]]; then
+        start_backend deployment/run_ros2_vla_client.bash --left-only \
+            --server-host 172.16.11.115 --server-port 5699
+    fi
 
     status=0
     wait -n || status=$?
@@ -33,8 +37,13 @@ if [[ ${1:-} == --backend ]]; then
     exit "$status"
 fi
 
-if [[ $# -ne 0 ]]; then
-    printf '用法: bash %s\n' "$0" >&2
+backend_mode=--backend
+web_args=()
+if [[ $# -eq 1 && "$1" == --web-driver ]]; then
+    backend_mode=--backend-managed
+    web_args=(--manage-ph-driver /home/kaiz/ros2_ws/measurement-tools)
+elif [[ $# -ne 0 ]]; then
+    printf '用法: bash %s [--web-driver]\n' "$0" >&2
     exit 2
 fi
 
@@ -56,9 +65,15 @@ printf -v web_command 'sudo -H -u kaiz bash -c %q bash %q' '
     set -e
     export PIPER_ROS2_DRIVER_ROOT=/home/kaiz/ros2_ws/measurement-tools
     export PIPER_WEB_STATE_DIR="$HOME/.local/state/piper-prompt-web"
-    exec bash "$1/run_piper_prompt_web.bash" --server-host 172.16.11.115 --server-port 5699
+    script_dir=$1
+    shift
+    exec bash "$script_dir/run_piper_prompt_web.bash" --server-host 172.16.11.115 --server-port 5699 "$@"
 ' "$script_dir"
-printf -v backend_command 'sudo -H -u kaiz bash %q --backend' "$script_dir/run_piper_ph_tmux.bash"
+if (( ${#web_args[@]} )); then
+    printf -v extra_args ' %q' "${web_args[@]}"
+    web_command+="$extra_args"
+fi
+printf -v backend_command 'sudo -H -u kaiz bash %q %q' "$script_dir/run_piper_ph_tmux.bash" "$backend_mode"
 
 left_pane=$(tmux new-session -d -P -F '#{pane_id}' -s "$session")
 tmux set-option -w -t "$left_pane" remain-on-exit on

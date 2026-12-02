@@ -59,6 +59,11 @@ class Panel:
         self.mode = None
         self.session = None
         self.process = None
+        self.driver = None
+        self.driver_mode = None
+        self.driver_root = getattr(args, "manage_ph_driver", None)
+        if self.driver_root is not None:
+            self.tasks = {"water_ph": self.tasks["water_ph"]}
         self.reader = None
         self.exit_code = None
         self.token = secrets.token_urlsafe(24)
@@ -136,12 +141,24 @@ class Panel:
 
     def state(self):
         with self.lock:
+            driver = None
+            monitored_task = self.task
+            if self.driver_root is not None:
+                control = self.controls.get("water_ph")
+                if control is not None:
+                    monitored_task = "water_ph"
+                driver = {
+                    "mode": self.driver_mode if self.driver_running() else None,
+                    "can_switch": self.task is None and control is not None
+                    and control.node.count_subscribers(PROMPT_TOPIC) == 0,
+                }
             return {
+                "ph_driver": driver,
                 "demo": self.args.demo,
                 "task": self.task,
                 "mode": self.mode,
                 "session": self.session,
-                "connection": self.connection(self.task) if self.task else None,
+                "connection": self.connection(monitored_task) if monitored_task else None,
                 "client_exit": self.exit_code,
                 "tasks": {
                     task: {"title": title, "left_only": left_only, "prompts": self.catalog(task),
@@ -156,11 +173,73 @@ class Panel:
         with self.log_lock:
             return list(self.logs)
 
+    def driver_running(self):
+        return self.driver is not None and self.driver.poll() is None
+
+    def switch_driver(self, mode, confirmed):
+        if self.driver_root is None or mode not in ("feedback", "motion"):
+            raise PanelError("当前网页未启用 pH 驱动切换")
+        if mode == "motion" and confirmed is not True:
+            raise PanelError("请在现场确认动作模式")
+        if self.task is not None:
+            raise PanelError("请先结束当前任务会话")
+        control = self.controls.get("water_ph")
+        if control is None:
+            raise PanelError("pH 控制器未加载")
+        if control.node.count_subscribers(PROMPT_TOPIC):
+            raise PanelError("请等待旧 VLA 客户端退出")
+        if self.driver_running() and self.driver_mode == mode:
+            return
+
+        self.stop_driver()
+        if control.node.count_publishers("/left/joint_states_single"):
+            raise PanelError("仍发现左臂反馈发布者，请等旧驱动退出后重试")
+        with control.lock:
+            control.feedback.clear()
+        command = [
+            "bash", str(self.driver_root / "deployment/start_ros2_arm_feedback.bash"),
+            "--left-only",
+        ]
+        if mode == "motion":
+            command.append("--motion")
+        self.driver = subprocess.Popen(
+            command, cwd=self.driver_root, stdin=subprocess.DEVNULL, start_new_session=True,
+        )
+        self.driver_mode = mode
+        self.log("驱动", f"已请求启动左臂{'动作' if mode == 'motion' else '反馈'}模式，请等待关节反馈")
+
+    def stop_driver(self):
+        if self.driver is None:
+            return
+        self.driver_mode = None
+        try:
+            os.killpg(self.driver.pid, signal.SIGINT)
+        except ProcessLookupError:
+            pass
+        try:
+            self.driver.wait(timeout=4)
+        except subprocess.TimeoutExpired as exc:
+            raise PanelError("旧驱动仍在退出，请查看网页终端并重试") from exc
+        try:
+            os.killpg(self.driver.pid, 0)
+        except ProcessLookupError:
+            self.driver = None
+            return
+        raise PanelError("旧驱动还有子进程，请查看网页终端并重试")
+
     def start(self, task, mode):
         if self.task is not None:
             raise PanelError("请先结束当前会话")
         if not isinstance(task, str) or task not in self.tasks or mode not in ("attach", "launch"):
             raise PanelError("请选择有效的任务和启动方式")
+        if self.driver_root is not None:
+            if not self.driver_running() or self.driver_mode != "motion":
+                raise PanelError("请先切换到动作模式")
+            if mode != "launch":
+                raise PanelError("请由网页启动新的 VLA 客户端")
+            checks = self.connection("water_ph") if "water_ph" in self.controls else {}
+            if not all(checks.get(key) for key in ("owner", "feedback", "proxy")):
+                raise PanelError("等待控制权、左臂反馈和 Reset 订阅就绪")
         if task in self.unavailable:
             raise PanelError(self.unavailable[task])
         if mode == "launch" and not self.args.demo:
@@ -168,7 +247,8 @@ class Panel:
             if control.node.count_subscribers(PROMPT_TOPIC):
                 raise PanelError("已发现 Prompt 订阅者，请选择接入现有客户端")
             _, _, left_only, script = self.tasks[task]
-            wrapper = ROOT / "deployment" / script
+            client_root = self.driver_root or ROOT
+            wrapper = client_root / "deployment" / script
             if not wrapper.is_file():
                 raise PanelError(f"找不到 VLA 启动脚本 · {wrapper.name}")
             command = ["bash", str(wrapper)]
@@ -176,7 +256,7 @@ class Panel:
                 command.append("--left-only")
             command.extend(["--server-host", self.args.server_host, "--server-port", str(self.args.server_port)])
             self.process = subprocess.Popen(
-                command, cwd=ROOT, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                command, cwd=client_root, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT, text=True, errors="replace", start_new_session=True,
                 env={**os.environ, "PYTHONUNBUFFERED": "1"},
             )
@@ -199,6 +279,8 @@ class Panel:
             raise PanelError("请先打开任务会话")
         if not isinstance(key, str) or key not in {"0", "1", *self.catalog(self.task)}:
             raise PanelError("该按键不属于当前任务")
+        if self.driver_root is not None and (not self.driver_running() or self.driver_mode != "motion"):
+            raise PanelError("左臂动作驱动未运行")
         if self.args.demo:
             label = {"0": "保持当前位置", "1": "回到 Home"}.get(key) or self.catalog(self.task)[key]
             self.log("演示", f"[{key}] {label}")
@@ -239,6 +321,10 @@ class Panel:
     def close(self):
         with self.lock:
             self.stop()
+            try:
+                self.stop_driver()
+            except PanelError as exc:
+                print(str(exc), file=sys.stderr, flush=True)
             for control in self.controls.values():
                 control.done.set()
             if self.executor is not None:
@@ -291,7 +377,7 @@ def make_handler(panel):
             if not secrets.compare_digest(self.headers.get("X-Piper-Token", "").encode(), panel.token.encode()):
                 self.reply(403, {"error": "控制台会话失效，请刷新页面"})
                 return
-            if self.path not in {"/api/start", "/api/send", "/api/stop"}:
+            if self.path not in {"/api/start", "/api/send", "/api/stop", "/api/driver"}:
                 self.reply(404, {"error": "操作不存在"})
                 return
             try:
@@ -310,6 +396,8 @@ def make_handler(panel):
                 try:
                     if self.path == "/api/start":
                         panel.start(body.get("task"), body.get("mode"))
+                    elif self.path == "/api/driver":
+                        panel.switch_driver(body.get("mode"), body.get("confirmed"))
                     elif panel.session is None or body.get("session") != panel.session:
                         raise PanelError("任务会话已切换，请刷新页面")
                     elif self.path == "/api/send":
@@ -335,7 +423,13 @@ def main():
         "--left-only-temperature", action="store_true",
         help="Use the left-arm controller and VLA client for water temperature",
     )
+    parser.add_argument("--manage-ph-driver", type=Path, metavar="ROS_WORKSPACE")
     args = parser.parse_args()
+    if args.manage_ph_driver is not None:
+        args.manage_ph_driver = args.manage_ph_driver.resolve()
+        if args.demo or not (args.manage_ph_driver / "deployment/start_ros2_arm_feedback.bash").is_file():
+            parser.error("--manage-ph-driver requires the live measurement-tools workspace")
+
     if not 1 <= args.port <= 65535 or not 1 <= args.server_port <= 65535:
         parser.error("ports must be between 1 and 65535")
 

@@ -41,6 +41,7 @@ select{width:100%;padding:7px 10px}
 .health span{padding:8px 9px;border:1px solid var(--line);border-radius:6px;font-size:12px;color:var(--muted)}
 .health span strong{display:block;margin-top:4px;color:var(--warn);font-weight:600}
 .health span[data-ready="true"] strong{color:var(--mint)}
+.controls[hidden]{display:none}
 .controls{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:16px}
 .prompts{display:grid;gap:8px}
 .prompt{display:grid;grid-template-columns:28px 1fr;align-items:center;gap:10px;width:100%;text-align:left;line-height:1.4;padding:10px}
@@ -72,6 +73,11 @@ kbd{font:13px ui-monospace,monospace;text-align:center;padding:3px 0;border-radi
           <option value="launch">启动 VLA 客户端</option>
         </select></div>
         <button id="start" class="primary" disabled>打开会话</button>
+      </div>
+      <div class="controls" id="ph-driver" hidden>
+        <span id="driver-status" role="status"></span>
+        <button id="driver-feedback" disabled>反馈模式</button>
+        <button id="driver-motion" class="danger" disabled>动作模式</button>
       </div>
       <div class="health" aria-label="ROS 2 连接状态" id="health">
         <span id="owner">控制权<strong>—</strong></span>
@@ -129,7 +135,18 @@ function render() {
   const locked = offline || busy;
   taskSelect.disabled = locked || active;
   modeSelect.disabled = locked || active;
-  byId("start").disabled = locked || active || Boolean(selected.error);
+  const driver = state.ph_driver;
+  byId("ph-driver").hidden = !driver;
+  if (driver) {
+    if (!active) modeSelect.value = "launch";
+    modeSelect.disabled = true;
+    byId("driver-status").textContent = {
+      feedback: "左臂配置：反馈模式", motion: "左臂配置：动作模式"
+    }[driver.mode] || "网页尚未启动左臂驱动";
+    byId("driver-feedback").disabled = locked || !driver.can_switch || driver.mode === "feedback";
+    byId("driver-motion").disabled = locked || !driver.can_switch || driver.mode === "motion";
+  }
+  byId("start").disabled = locked || active || Boolean(selected.error) || Boolean(driver && driver.mode !== "motion");
   byId("stop").disabled = locked || !active;
   byId("hold").disabled = locked || !canMove;
   byId("home").disabled = locked || !canMove;
@@ -146,7 +163,7 @@ function render() {
     item.dataset.ready = String(Boolean(available));
     item.querySelector("strong").textContent = id === "client" && state.client_exit !== null
       ? "退出码 " + state.client_exit
-      : !active ? "—" : available ? (id === "owner" ? "VLA" : "就绪") : "等待";
+      : !active && !driver ? "—" : available ? (id === "owner" ? "VLA" : "就绪") : "等待";
   }
 
   const signature = JSON.stringify(selected.prompts);
@@ -229,6 +246,12 @@ async function action(route, fields) {
 
 taskSelect.addEventListener("change", render);
 byId("start").addEventListener("click", () => action("start", {mode: modeSelect.value}));
+byId("driver-feedback").addEventListener("click", () => action("driver", {mode: "feedback"}));
+byId("driver-motion").addEventListener("click", () => {
+  if (confirm("动作模式会使能左臂。确认人员已离开工作区，现场操作者可触及硬件急停。")) {
+    action("driver", {mode: "motion", confirmed: true});
+  }
+});
 byId("hold").addEventListener("click", () => action("send", {key: "0"}));
 byId("home").addEventListener("click", () => {
   if (confirm("执行 Home 会移动当前控制的机械臂。确认工作区清空后继续。")) action("send", {key: "1"});

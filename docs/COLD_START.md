@@ -147,3 +147,29 @@ TDS 与 pH 共用左臂启动方式，使用 `measurement-tools/tmp/tds_profiles
 ## 上游现场手册
 
 [水温手册](https://chatgpt.com/library?file_id=libfile_68e15c913f8881919d9f397491b5e128&account_id=personal) · [pH 手册](https://chatgpt.com/library?file_id=libfile_a254ea95ed508191833143cd6b58440c&account_id=personal) · [TDS 手册](https://chatgpt.com/library?file_id=libfile_407383fddd54819180b6e6d52668c01c&account_id=personal)
+
+## 6. 从网页切换 pH 左臂动作模式
+
+新版网页在专用 pH 会话中可以启动和切换左臂驱动。旧 tmux 启动方式由左侧管理驱动和 VLA。迁移前先结束网页会话，在机械臂空闲时用 Ctrl+C 分别结束旧会话的左右两侧，确认都已退出，再清理这个空会话：
+
+```bash
+tmux list-panes -t piper -F '#{pane_id} x=#{pane_left} dead=#{pane_dead}'
+# 确认两个 pane 都显示 dead=1 后执行
+tmux kill-session -t piper
+```
+
+把本分支更新后的 Python、HTML、两个启动脚本部署到同一个网页目录。Windows 的 SSH 隧道可留着。在主机执行：
+
+```bash
+cd /home/panhe/piper-prompt-web
+bash deployment/run_piper_ph_tmux.bash --web-driver
+```
+
+新会话左侧运行相机、执行代理和中继；网页运行在右侧。刷新网页后可以进行第一次试验：
+
+1. 先点 **反馈模式**，确认控制权为 VLA、关节反馈和 Reset 订阅就绪。此时还没有任务客户端。
+2. 确认现场工作区清空并能接触物理急停，再点 **动作模式** 并确认。网页按 pH 手册，以 `--left-only --motion` 重启自己管理的驱动。若提示仍发现旧反馈发布者，等其退出后再点一次。保持右侧终端可见，用它查看驱动日志。
+3. 等控制权、关节反馈和 Reset 都就绪，点 **打开会话**。网页从 `kaiz` 原项目目录启动新的左臂 VLA 客户端；Prompt 订阅就绪后，首测选一条经现场核准的子步骤。记录网页发布、VLA 日志、执行代理和实际动作。
+4. 返回反馈前，等当前动作结束，结束网页会话，然后点 **反馈模式**。网页切换前要求任务会话已结束、旧客户端不再订阅 Prompt。遇到非预期运动按现场硬件急停流程处置。
+
+本次已验证的是软件行为。网页管理的驱动启停和 pH 实体动作需要现场首次验收。
