@@ -1,0 +1,255 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Piper 测量控制台</title>
+<style>
+:root{color-scheme:dark;font-family:"Inter","PingFang SC","Microsoft YaHei",sans-serif;background:#101515;color:#e6efed;--muted:#9aafaa;--line:#344440;--panel:#19221f;--mint:#a7f4cc;--warn:#ffcb85}
+*{box-sizing:border-box}
+body{margin:0}
+header{border-bottom:1px solid var(--line);background:#141c1a}
+.frame{width:min(1160px, calc(100% - 48px));margin:auto}
+header .frame{display:flex;align-items:center;justify-content:space-between;gap:20px;padding:24px 0}
+.brand{display:flex;align-items:center;gap:12px}
+.mark{width:11px;height:31px;border-radius:2px;background:var(--mint);box-shadow:6px 0 0 #4c9773}
+h1,h2,p{margin:0}
+h1{font-size:20px;letter-spacing:.035em}
+h2{font-size:16px}
+main{padding:24px 0 44px}
+.layout{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:16px;margin-top:16px}
+.card{border:1px solid var(--line);background:var(--panel);border-radius:12px;overflow:hidden}
+.card-top{padding:18px 20px;border-bottom:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;gap:12px}
+.card-body{padding:18px 20px}
+label{font-size:13px;color:var(--muted);display:block;margin-bottom:8px}
+select,button{font:inherit;color:inherit;border:1px solid var(--line);border-radius:7px;min-height:40px;background:#202c28}
+button{cursor:pointer;padding:8px 13px}
+button:hover:enabled{border-color:var(--mint);background:#293a33}
+button:focus-visible,select:focus-visible{outline:2px solid var(--mint);outline-offset:3px}
+button:disabled,select:disabled{opacity:.48;cursor:default}
+select{width:100%;padding:7px 10px}
+.setup{display:grid;grid-template-columns:1fr 1fr auto;align-items:end;gap:14px}
+.setup .primary{min-width:114px}
+.primary,button.primary:hover:enabled{background:var(--mint);border-color:var(--mint);color:#14241b;font-weight:700}
+.danger{color:var(--warn)}
+.meta,.hint,.pill{color:var(--muted);font-size:13px}
+.hint{margin-top:12px;line-height:1.55}
+.pill{border:1px solid var(--line);padding:5px 9px;border-radius:6px;white-space:nowrap}
+.pill.live{color:var(--mint)}
+.pill.warn{color:var(--warn)}
+.health{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:18px}
+.health span{padding:8px 9px;border:1px solid var(--line);border-radius:6px;font-size:12px;color:var(--muted)}
+.health span strong{display:block;margin-top:4px;color:var(--warn);font-weight:600}
+.health span[data-ready="true"] strong{color:var(--mint)}
+.controls{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:16px}
+.prompts{display:grid;gap:8px}
+.prompt{display:grid;grid-template-columns:28px 1fr;align-items:center;gap:10px;width:100%;text-align:left;line-height:1.4;padding:10px}
+.prompt span{overflow-wrap:anywhere;font-size:13px}
+kbd{font:13px ui-monospace,monospace;text-align:center;padding:3px 0;border-radius:4px;background:#131b18;color:var(--mint)}
+.log{min-height:310px;height:420px;overflow:auto;background:#131b18;padding:14px 14px 14px 16px}
+.log-line{display:grid;grid-template-columns:59px 48px 1fr;gap:7px;font:12px/1.65 ui-monospace,"Microsoft YaHei",monospace;border-bottom:1px solid #25312d;padding:5px 1px}
+.log-line time{color:var(--muted)}
+.log-line b{color:var(--mint);font-weight:400}
+.log-line span{white-space:pre-wrap;overflow-wrap:anywhere}
+#notice{color:var(--warn);margin-top:13px}
+@media(max-width:810px){.layout{grid-template-columns:1fr}.log{height:280px;min-height:220px}}
+@media(max-width:560px){.frame{width:calc(100% - 24px)}.setup{grid-template-columns:1fr}.health{grid-template-columns:1fr 1fr}.card-body,.card-top{padding-left:14px;padding-right:14px}}
+</style>
+</head>
+<body>
+<header><div class="frame">
+  <div class="brand"><span class="mark" aria-hidden="true"></span><h1>Piper 测量控制台</h1></div>
+  <span id="badge" class="pill" role="status">正在连接</span>
+</div></header>
+<main class="frame">
+  <section class="card" aria-labelledby="session-heading">
+    <div class="card-top"><h2 id="session-heading">任务会话</h2><span id="arms" class="meta"></span></div>
+    <div class="card-body">
+      <div class="setup">
+        <div><label for="task">测量任务</label><select id="task" disabled></select></div>
+        <div><label for="mode">客户端</label><select id="mode">
+          <option value="attach">接入现有 VLA 客户端</option>
+          <option value="launch">启动 VLA 客户端</option>
+        </select></div>
+        <button id="start" class="primary" disabled>打开会话</button>
+      </div>
+      <div class="health" aria-label="ROS 2 连接状态" id="health">
+        <span id="owner">控制权<strong>—</strong></span>
+        <span id="feedback">关节反馈<strong>—</strong></span>
+        <span id="proxy">Reset 订阅<strong>—</strong></span>
+        <span id="client">Prompt 订阅<strong>—</strong></span>
+      </div>
+      <p id="notice" class="hint" role="status" hidden></p>
+    </div>
+  </section>
+  <div class="layout">
+    <section class="card" aria-labelledby="prompt-heading">
+      <div class="card-top"><h2 id="prompt-heading">操作指令</h2></div>
+      <div class="card-body">
+        <div class="controls">
+          <button id="hold" disabled>0 · 保持当前位置</button>
+          <button id="home" disabled>1 · 回到 Home</button>
+          <button id="stop" class="danger" disabled>结束会话</button>
+        </div>
+        <div id="prompts" class="prompts"></div>
+        <p class="hint" id="prompt-hint">2 发送整段任务。3 起逐步发送，现场确认后再发送下一步。</p>
+      </div>
+    </section>
+    <section class="card" aria-labelledby="log-heading">
+      <div class="card-top"><h2 id="log-heading">运行日志</h2><span class="meta">最近 240 条</span></div>
+      <div id="log" class="log" role="region" aria-label="运行日志"></div>
+    </section>
+  </div>
+</main>
+<script>
+"use strict";
+const byId = (id) => document.getElementById(id);
+const taskSelect = byId("task"), modeSelect = byId("mode"), prompts = byId("prompts");
+const log = byId("log"), notice = byId("notice"), badge = byId("badge");
+let state, busy = false, offline = true, selectKey = "", promptKey = "", logKey = "";
+
+function showNotice(message) {
+  notice.hidden = !message;
+  notice.textContent = message;
+}
+
+function render() {
+  if (!state) return;
+  const tasks = Object.entries(state.tasks);
+  if (!taskSelect.options.length) {
+    for (const [value, task] of tasks) taskSelect.add(new Option(task.title, value));
+  }
+  if (state.task) taskSelect.value = state.task;
+  if (state.mode) modeSelect.value = state.mode;
+  const selected = state.tasks[taskSelect.value];
+  const checks = offline ? {} : state.connection || {};
+  const active = Boolean(state.task);
+  const canMove = active && checks.owner && checks.feedback && checks.proxy;
+  const canPrompt = canMove && checks.client && state.client_exit === null;
+  const locked = offline || busy;
+  taskSelect.disabled = locked || active;
+  modeSelect.disabled = locked || active;
+  byId("start").disabled = locked || active || Boolean(selected.error);
+  byId("stop").disabled = locked || !active;
+  byId("hold").disabled = locked || !canMove;
+  byId("home").disabled = locked || !canMove;
+  byId("arms").textContent = selected.left_only ? "左臂模式" : "双臂控制链路";
+  badge.textContent = offline ? "连接中断" : state.demo ? "离线演示" : active ? "会话已打开" : "等待选择任务";
+  badge.className = "pill " + (state.demo || offline ? "warn" : active ? "live" : "");
+  if (selectKey !== taskSelect.value) {
+    selectKey = taskSelect.value;
+    showNotice(selected.error || "");
+  }
+
+  for (const [id, available] of Object.entries({owner: checks.owner, feedback: checks.feedback, proxy: checks.proxy, client: checks.client})) {
+    const item = byId(id);
+    item.dataset.ready = String(Boolean(available));
+    item.querySelector("strong").textContent = id === "client" && state.client_exit !== null
+      ? "退出码 " + state.client_exit
+      : !active ? "—" : available ? (id === "owner" ? "VLA" : "就绪") : "等待";
+  }
+
+  const signature = JSON.stringify(selected.prompts);
+  if (signature !== promptKey) {
+    promptKey = signature;
+    prompts.replaceChildren();
+    for (const [key, text] of Object.entries(selected.prompts)) {
+      const button = document.createElement("button");
+      button.className = "prompt";
+      const digit = document.createElement("kbd");
+      digit.textContent = key;
+      const label = document.createElement("span");
+      label.textContent = text;
+      button.append(digit, label);
+      button.addEventListener("click", () => action("send", {key}));
+      prompts.append(button);
+    }
+  }
+  for (const button of prompts.children) button.disabled = locked || !canPrompt;
+
+  const logSignature = JSON.stringify(state.logs);
+  if (logKey !== logSignature) {
+    logKey = logSignature;
+    const follow = log.scrollHeight - log.scrollTop - log.clientHeight < 35;
+    log.replaceChildren();
+    for (const entry of state.logs) {
+      const row = document.createElement("div");
+      row.className = "log-line";
+      for (const [tag, text] of [["time", entry.time], ["b", entry.source], ["span", entry.message]]) {
+        const field = document.createElement(tag);
+        field.textContent = text;
+        row.append(field);
+      }
+      log.append(row);
+    }
+    if (follow) log.scrollTop = log.scrollHeight;
+  }
+}
+
+async function refresh() {
+  try {
+    const response = await fetch("/api/state", {signal: AbortSignal.timeout(7500)});
+    if (!response.ok) throw new Error("控制台连接失败");
+    state = await response.json();
+    if (offline) showNotice("");
+    offline = false;
+  } catch {
+    offline = true;
+    badge.textContent = "连接中断";
+    showNotice("网页连接中断，操作按钮已禁用。");
+  }
+  render();
+}
+
+async function action(route, fields) {
+  if (busy || offline) return;
+  busy = true;
+  showNotice("");
+  render();
+  let error;
+  try {
+    const body = {task: taskSelect.value, session: state.session, ...fields};
+    const response = await fetch("/api/" + route, {
+      method: "POST",
+      headers: {"Content-Type": "application/json", "X-Piper-Token": state.token},
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(12000),
+    });
+    if (!response.ok) throw new Error((await response.json()).error);
+  } catch (err) {
+    error = err.message || "操作未收到回复，请查看运行日志。";
+  } finally {
+    if (currentPoll) await currentPoll;
+    await refresh();
+    busy = false;
+    render();
+    if (error) showNotice(error);
+  }
+}
+
+taskSelect.addEventListener("change", render);
+byId("start").addEventListener("click", () => action("start", {mode: modeSelect.value}));
+byId("hold").addEventListener("click", () => action("send", {key: "0"}));
+byId("home").addEventListener("click", () => {
+  if (confirm("执行 Home 会移动当前控制的机械臂。确认工作区清空后继续。")) action("send", {key: "1"});
+});
+byId("stop").addEventListener("click", () => {
+  if (!confirm(state.mode === "launch"
+    ? "结束会话并关闭本次由网页启动的 VLA 客户端。需要保持当前位置时，请先发送 0。"
+    : "结束网页会话。现有 VLA 客户端将继续运行。需要保持当前位置时，请先发送 0。")) return;
+  action("stop");
+});
+
+let currentPoll;
+async function poll() {
+  if (!busy) {
+    currentPoll = refresh();
+    await currentPoll;
+    currentPoll = null;
+  }
+  setTimeout(poll, 1000);
+}
+poll();
+</script>
+</body>
+</html>

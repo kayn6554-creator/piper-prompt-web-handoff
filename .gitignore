@@ -1,0 +1,17 @@
+/measurement-tools/
+/driver-deps/
+/driver-deps.*/
+/.piper-state/
+/logs/
+/tmp/
+/artifacts/
+__pycache__/
+.pytest_cache/
+*.py[cod]
+*.zip
+*.tar
+*.tar.gz
+.env
+.env.*
+*.key
+*.pem
