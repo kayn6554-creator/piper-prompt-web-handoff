@@ -90,6 +90,7 @@ kbd{font:13px ui-monospace,monospace;text-align:center;padding:3px 0;border-radi
         <span id="proxy">Reset 订阅<strong>—</strong></span>
         <span id="client">Prompt 订阅<strong>—</strong></span>
       </div>
+      <p id="task-sequence" class="hint" hidden>完成当前任务后，结束会话并选择下一项。左臂驱动可以继续运行。</p>
       <p id="notice" class="hint" role="status" hidden></p>
     </div>
   </section>
@@ -98,12 +99,12 @@ kbd{font:13px ui-monospace,monospace;text-align:center;padding:3px 0;border-radi
       <div class="card-top"><h2 id="prompt-heading">操作指令</h2></div>
       <div class="card-body">
         <div class="controls">
-          <button id="hold" aria-describedby="hold-hint" disabled>0 · 请求保持当前位置</button>
+          <button id="hold" aria-keyshortcuts="0" aria-describedby="hold-hint" disabled>0 · 请求保持当前位置</button>
           <button id="home" disabled>1 · 回到 Home</button>
           <button id="stop" class="danger" disabled>结束会话</button>
         </div>
         <div id="prompts" class="prompts"></div>
-        <p class="hint" id="hold-hint">保持是软件请求。紧急情况请使用工位硬件急停。</p>
+        <p class="hint" id="hold-hint">网页获得焦点时，按 0 请求保持。紧急情况请使用工位硬件急停。</p>
         <p class="hint" id="prompt-hint">2 发送整段任务。3 起逐步发送，现场确认后再发送下一步。</p>
       </div>
     </section>
@@ -143,6 +144,7 @@ function render() {
   modeSelect.disabled = locked || active;
   const driver = state.ph_driver;
   byId("ph-driver").hidden = !driver;
+  byId("task-sequence").hidden = !driver;
   if (driver) {
     if (!active) modeSelect.value = "launch";
     modeSelect.disabled = true;
@@ -258,7 +260,17 @@ byId("driver-motion").addEventListener("click", () => {
     action("driver", {mode: "motion", confirmed: true});
   }
 });
-byId("hold").addEventListener("click", () => action("send", {key: "0"}));
+const holdButton = byId("hold");
+holdButton.addEventListener("click", () => action("send", {key: "0"}));
+window.addEventListener("keydown", (event) => {
+  if (event.key !== "0" || event.repeat || event.isComposing
+      || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+  if (event.target instanceof Element
+      && event.target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])')) return;
+  if (holdButton.disabled) return;
+  event.preventDefault();
+  holdButton.click();
+});
 byId("home").addEventListener("click", () => {
   if (confirm("执行 Home 会移动当前控制的机械臂。确认工作区清空后继续。")) action("send", {key: "1"});
 });

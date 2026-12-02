@@ -23,6 +23,7 @@ TASKS = {
     "water_temperature": ("水温", None, False, "run_ros2_temperature_vla_client.bash"),
     "water_ph": ("pH", "tmp/ph_profiles/ph_meter.json", True, "run_ros2_vla_client.bash"),
     "tds_meter": ("TDS", "tmp/tds_profiles/tds_meter.json", True, "run_ros2_vla_client.bash"),
+    "infrared_temperature": ("红外测温枪", None, True, "run_ros2_vla_client.bash"),
 }
 PROMPT_TOPIC = "/starvla_dual/prompt"
 RESET_TOPIC = "/starvla_dual/reset"
@@ -31,6 +32,7 @@ DEMO_PROMPTS = {
     "water_temperature": ["测量水温", "抓起温度计", "将探头插入水中", "保持探头稳定", "取出并放回温度计"],
     "water_ph": ["测量液体 pH", "抓起 pH 计", "移动到容器上方", "将探头浸入液体", "保持探头稳定", "取出并放回 pH 计"],
     "tds_meter": ["测量液体 TDS", "抓起 TDS 计", "移动到容器上方", "将探头浸入液体", "保持探头稳定", "取出并放回 TDS 计"],
+    "infrared_temperature": ["测量目标表面温度", "抓起红外测温枪", "靠近并瞄准目标", "保持瞄准五秒", "放回测温枪并读数"],
 }
 REASONS = {
     "fresh_feedback_required": "关节反馈未到达或已过期",
@@ -48,7 +50,8 @@ class Panel:
     def __init__(self, args):
         self.args = args
         self.tasks = TASKS.copy()
-        if args.left_only_temperature:
+        self.driver_root = args.manage_ph_driver
+        if args.left_only_temperature or self.driver_root is not None:
             self.tasks["water_temperature"] = ("水温", None, True, "run_ros2_vla_client.bash")
         self.lock = threading.RLock()
         self.log_lock = threading.Lock()
@@ -61,9 +64,6 @@ class Panel:
         self.process = None
         self.driver = None
         self.driver_mode = None
-        self.driver_root = getattr(args, "manage_ph_driver", None)
-        if self.driver_root is not None:
-            self.tasks = {"water_ph": self.tasks["water_ph"]}
         self.reader = None
         self.exit_code = None
         self.token = secrets.token_urlsafe(24)
@@ -144,9 +144,8 @@ class Panel:
             driver = None
             monitored_task = self.task
             if self.driver_root is not None:
-                control = self.controls.get("water_ph")
-                if control is not None:
-                    monitored_task = "water_ph"
+                monitored_task = self.task or next(iter(self.controls), None)
+                control = self.controls.get(monitored_task)
                 driver = {
                     "mode": self.driver_mode if self.driver_running() else None,
                     "can_switch": self.task is None and control is not None
@@ -178,14 +177,14 @@ class Panel:
 
     def switch_driver(self, mode, confirmed):
         if self.driver_root is None or mode not in ("feedback", "motion"):
-            raise PanelError("当前网页未启用 pH 驱动切换")
+            raise PanelError("当前网页未启用左臂驱动切换")
         if mode == "motion" and confirmed is not True:
             raise PanelError("请在现场确认动作模式")
         if self.task is not None:
             raise PanelError("请先结束当前任务会话")
-        control = self.controls.get("water_ph")
+        control = next(iter(self.controls.values()), None)
         if control is None:
-            raise PanelError("pH 控制器未加载")
+            raise PanelError("左臂任务控制器未加载")
         if control.node.count_subscribers(PROMPT_TOPIC):
             raise PanelError("请等待旧 VLA 客户端退出")
         if self.driver_running() and self.driver_mode == mode:
@@ -194,8 +193,9 @@ class Panel:
         self.stop_driver()
         if control.node.count_publishers("/left/joint_states_single"):
             raise PanelError("仍发现左臂反馈发布者，请等旧驱动退出后重试")
-        with control.lock:
-            control.feedback.clear()
+        for task_control in self.controls.values():
+            with task_control.lock:
+                task_control.feedback.clear()
         command = [
             "bash", str(self.driver_root / "deployment/start_ros2_arm_feedback.bash"),
             "--left-only",
@@ -232,20 +232,20 @@ class Panel:
             raise PanelError("请先结束当前会话")
         if not isinstance(task, str) or task not in self.tasks or mode not in ("attach", "launch"):
             raise PanelError("请选择有效的任务和启动方式")
+        if task in self.unavailable:
+            raise PanelError(self.unavailable[task])
         if self.driver_root is not None:
             if not self.driver_running() or self.driver_mode != "motion":
                 raise PanelError("请先切换到动作模式")
             if mode != "launch":
                 raise PanelError("请由网页启动新的 VLA 客户端")
-            checks = self.connection("water_ph") if "water_ph" in self.controls else {}
+            checks = self.connection(task)
             if not all(checks.get(key) for key in ("owner", "feedback", "proxy")):
                 raise PanelError("等待控制权、左臂反馈和 Reset 订阅就绪")
-        if task in self.unavailable:
-            raise PanelError(self.unavailable[task])
         if mode == "launch" and not self.args.demo:
             control = self.controls[task]
             if control.node.count_subscribers(PROMPT_TOPIC):
-                raise PanelError("已发现 Prompt 订阅者，请选择接入现有客户端")
+                raise PanelError("已发现 Prompt 订阅者，请先结束旧客户端再启动当前任务")
             _, _, left_only, script = self.tasks[task]
             client_root = self.driver_root or ROOT
             wrapper = client_root / "deployment" / script
@@ -254,6 +254,8 @@ class Panel:
             command = ["bash", str(wrapper)]
             if left_only:
                 command.append("--left-only")
+            if task == "infrared_temperature":
+                command.extend(["--task", task])
             command.extend(["--server-host", self.args.server_host, "--server-port", str(self.args.server_port)])
             self.process = subprocess.Popen(
                 command, cwd=client_root, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
