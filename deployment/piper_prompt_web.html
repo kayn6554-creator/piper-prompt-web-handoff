@@ -41,7 +41,10 @@ select{width:100%;padding:7px 10px}
 .health span{padding:8px 9px;border:1px solid var(--line);border-radius:6px;font-size:12px;color:var(--muted)}
 .health span strong{display:block;margin-top:4px;color:var(--warn);font-weight:600}
 .health span[data-ready="true"] strong{color:var(--mint)}
-.controls[hidden]{display:none}
+.driver-panel[hidden]{display:none}
+.driver-panel{display:grid;gap:8px;margin-top:16px}
+.driver-panel .controls{margin:0}
+#driver-status{line-height:1.45;overflow-wrap:anywhere}
 .controls{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:16px}
 .prompts{display:grid;gap:8px}
 .prompt{display:grid;grid-template-columns:28px 1fr;align-items:center;gap:10px;width:100%;text-align:left;line-height:1.4;padding:10px}
@@ -74,10 +77,12 @@ kbd{font:13px ui-monospace,monospace;text-align:center;padding:3px 0;border-radi
         </select></div>
         <button id="start" class="primary" disabled>打开会话</button>
       </div>
-      <div class="controls" id="ph-driver" hidden>
-        <span id="driver-status" role="status"></span>
-        <button id="driver-feedback" disabled>反馈模式</button>
-        <button id="driver-motion" class="danger" disabled>动作模式</button>
+      <div class="driver-panel" id="ph-driver" hidden>
+        <p class="meta" id="driver-status" role="status"></p>
+        <div class="controls">
+          <button id="driver-feedback" disabled>反馈模式</button>
+          <button id="driver-motion" class="danger" disabled>动作模式</button>
+        </div>
       </div>
       <div class="health" aria-label="ROS 2 连接状态" id="health">
         <span id="owner">控制权<strong>—</strong></span>
@@ -93,11 +98,12 @@ kbd{font:13px ui-monospace,monospace;text-align:center;padding:3px 0;border-radi
       <div class="card-top"><h2 id="prompt-heading">操作指令</h2></div>
       <div class="card-body">
         <div class="controls">
-          <button id="hold" disabled>0 · 保持当前位置</button>
+          <button id="hold" aria-describedby="hold-hint" disabled>0 · 请求保持当前位置</button>
           <button id="home" disabled>1 · 回到 Home</button>
           <button id="stop" class="danger" disabled>结束会话</button>
         </div>
         <div id="prompts" class="prompts"></div>
+        <p class="hint" id="hold-hint">保持是软件请求。紧急情况请使用工位硬件急停。</p>
         <p class="hint" id="prompt-hint">2 发送整段任务。3 起逐步发送，现场确认后再发送下一步。</p>
       </div>
     </section>
