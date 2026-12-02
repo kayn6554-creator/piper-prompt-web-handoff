@@ -1,82 +1,26 @@
-# 交接状态与阻塞项
+# 现场复原记录
 
-记录日期 2026-12-02。用户要求暂缓真机排查，保留当前现场状态。本交接保留新版网页包的四个源码文件和原说明，新增 README 与交接手册。
+## 2026-12-02 已验证
 
-## 当前证据
-
-| 环节 | 做过的事 | 可以确认的结论 |
-| --- | --- | --- |
-| 登录 | 从本机连接 `ubuntu@192.168.1.60`，在 `/home/panhe/piper-prompt-web/measurement-tools` 操作 | `ubuntu` 是已验证入口，工作副本已存在 |
-| 权限 | `ubuntu` 直接检查 `/home/kaiz/ros2_ws/measurement-drivers` 下三个依赖路径均报缺失或不可读 | 用 `sudo -n -u kaiz` 只读导出已有成功先例，直接 `kaiz` 登录、通用 sudo 权限仍未验证 |
-| 左 CAN | `--left-only` 产出 `Left: can_left, USB serial 002E002D5547570120303135` | USB 到 CAN 映射已识别。打印下一条 Driver command 没有证明节点或反馈已启动 |
-| 临时依赖 | 以 `kaiz` 身份导出驱动根下的 `python/`，解到 `/home/panhe/piper-prompt-web/driver-deps.mlNKZA` | `python/can` 和 `python/pyAgxArm` 可读，`find_spec` 两者都解析到这里。运行时 import 和 CAN 通信仍待验证 |
-| 两次失败 | `driver-deps.mlNKZA` 报缺少 `realsense_ros2_ws/install-kaiz/local_setup.bash`。换到固定名 `driver-deps` 后报缺 `python/` | 两次都在环境脚本内退出，尚未看到任何左臂反馈 |
-| ROS 包 | 手动依次加载项目 ROS 环境、Humble 和 `ubuntu` 的 Piper setup | `ros2 pkg prefix --share piper` 返回 `/home/ubuntu/workspace/wzh_workspace/piper_ros2_ws/install/piper/share/piper` |
-| RealSense | 以 `kaiz` 身份查原驱动根，找到 RealSense 的 setup 和 `wzh_realsense/package.xml` | 这份安装存在，尚未确认 `ubuntu` 可用的完整安装前缀及相机出流 |
-| Piper launch | `left_piper.launch.py` 把已安装单臂 launch 放在 `left` 命名空间。所解析到的原 launch 只构造 `piper_mit_ctrl_single_node_v2`，并使用 `piper_description` URDF | 相机耦合来自共用环境加载。所查 `ubuntu` 版原 launch 的 `DEFAULTS` 有 `auto_enable`，缺少 `feedback_only`、`arm_type` 和 `fw_version`。它只把 `DEFAULTS` 里的条目转成节点参数 |
-| 网页 | 早前主机日志已报告本机 `8780` 监听。当前交接包可单独运行离线演示 | 正式链路的浏览器发送、代理执行和实物结果都待验 |
-
-上游默认反馈入口准备传 `auto_enable:=false feedback_only:=true`。参数出现在打印的命令里，仍需确认进入了节点，并被节点实现用于控制模式。另有 `--status` 调用查询 `feedback_onl`，需比对节点真实声明后再决定如何修。尚未核查完 `kaiz` 版 Piper 驱动、尚未修改 launch 或脚本、尚未验证电机不使能及持续反馈。
-
-## 下一步只读核查
-
-从 `ubuntu` 登录后执行。它只定位文件并打印参数相关行。若 `sudo -n` 拒绝，由管理员按[只读导出](ACCESS_AND_TRANSFER.md#只带出一个脚本供审阅)提供相同内容。节点入口可能是 Python console script，找到入口后沿其 import 定位安装包内实际实现。若是二进制，向维护者要同版本源码或可追溯的构建信息。
-
-```bash
-piper_ubuntu_ws=/home/ubuntu/workspace/wzh_workspace/piper_ros2_ws/install
-piper_kaiz_ws=/home/kaiz/ros2_ws/measurement-drivers/piper_ros2_ws/install-kaiz
-
-inspect_piper='
-  root=$1
-  printf "\n--- %s ---\n" "$root"
-  if [ ! -d "$root" ]; then
-    printf "安装目录不存在或不可访问\n"
-    exit 0
-  fi
-  find -L "$root" -type f \( \
-    -name "start_single_piper_mit_control_v2.launch.py" -o \
-    -name "piper_mit_ctrl_single_node_v2*" -o \
-    -name "entry_points.txt" \) -print0 |
-  while IFS= read -r -d "" file; do
-    if [ "${file##*/}" = entry_points.txt ] &&
-       ! grep -q "piper_mit_ctrl_single_node_v2" "$file"; then
-      continue
-    fi
-    printf "\n%s\n" "$file"
-    grep -InE -o "feedback_only|feedback_onl|auto_enable|fw_version|arm_type|piper_mit_ctrl_single_node_v2" "$file" |
-      awk -F: "!seen[\$2]++"
-    grep -InE "declare_parameter.*(feedback_onl|auto_enable)|^[[:space:]]*(if|elif).*feedback_onl|piper_mit_ctrl_single_node_v2[[:space:]]*=|^[[:space:]]*from .* import |load_entry_point" "$file" |
-      head -n 30
-  done
-'
-
-bash -c "$inspect_piper" _ "$piper_ubuntu_ws"
-sudo -n -u kaiz bash -c "$inspect_piper" _ "$piper_kaiz_ws"
-```
-
-发给接手者时要同时带上 ① launch 实际转发的参数 ② 节点第一次连接 CAN 后如何使用这些参数 ③ 当前 setup 的安装前缀和实际 `ros2 pkg prefix --share piper` 结果。若发现匹配 `feedback_only` 的候选版本，先在获授权的环境核查完整 prefix 和共享库，再只在工作副本适配。若候选都不匹配，保留现场状态，由维护者提供已验证的同版本构建或审查节点和 launch 的修复。不能因为 `auto_enable=false` 就跳过这一步。
-
-## 真机待办与交付证据
-
-| 优先级 | 待处理 | 算完成的证据 |
-| --- | --- | --- |
-| 1 | 确定 Piper 版本和反馈模式，确认 RealSense 能否只从臂入口解耦 | 记录有效参数、驱动 provenance、单一节点和持续反馈，确认现场无非预期动作 |
-| 2 | 复用或重建相机安装并处理设备权限 | 以 `ubuntu` 解析包，头/腕指定设备出流，同工位挂载和标定已核实 |
-| 3 | 启动 relay、执行代理，核对 ROS 域、端口和 owner | 日志与话题同时证明新鲜观测、唯一 owner、reset 订阅匹配 |
-| 4 | 核定推理端与任务 | 实测 pH 模型，分别确认 TDS 的任务和模型、双臂水温物理条件 |
-| 5 | 用正式网页跑出一个受控步骤并冷启动复验 | 从断电按手册再走一次，同步保存前后端状态、各进程日志和现场动作结果 |
-| 6 | 填实现场缺失的站点专有信息 | 由负责人确认上电/断电规程、急停位置、授权方式以及能否重建现场依赖 |
-
-## 网页常见等待状态
-
-| 现象 | 先核对 |
+| 环节 | 现场操作与结果 |
 | --- | --- |
-| 本机开不了网页 | 主机上网页进程及实际端口、本机隧道是否在运行、URL 是否为本机回环地址 |
-| 页面显示「离线演示」 | 启动命令是否带 `--demo`。演示页状态使用本地模拟值 |
-| 任务显示 profile 加载错误 | `tmp/ph_profiles/ph_meter.json` 或 `tmp/tds_profiles/tds_meter.json` 是否对当前账号可读、内容是否符合上游 schema |
-| 控制权等待 | 正确 ROS 域中 `recovery_state` 是否有且仅有一个发布者，状态里的 owner 是否为 `vla` |
-| 反馈等待 | `joint_states_single` 是否实时发布，消息是否符合上游控制器要求。网页按每只参与臂的最近反馈是否在 0.5 秒内判断 |
-| 执行代理等待 | `/starvla_dual/reset` 是否存在匹配订阅 |
-| VLA 客户端等待/退出 | Prompt 订阅、正确客户端的 stdout、ROS 域、服务地址和端口 |
-| 接入后显示就绪但不动作 | 接入仅检查话题和反馈状态。核对模型、任务、客户端真实读到的观测与代理日志 |
-| 有其他人正在测量 | 停在现状调查，使用原进程的所有者和启动终端协调，避免重复驱动或操作同一工位 |
+| 登录 | Windows 用 `ssh ubuntu@192.168.1.60` 成功。直接 `cd /home/kaiz/ros2_ws/measurement-tools` 报权限错误。`sudo -n -H -u kaiz bash` 提示需要密码，采用交互式 `sudo -H -u kaiz bash` 后进入原项目。 |
+| 启动 | 在原项目按 pH 手册启动相机、执行代理和中继，确认中继监听 `127.0.0.1:8765`。手动启动通用客户端并带 `--left-only` 后，Prompt 订阅变为就绪。 |
+| 左臂 | 早期 `/left/joint_states_single` 发布者为 0。以 `kaiz` 运行左臂 feedback-only 启动脚本后，驱动识别 `can_left`，ROS 有 1 个反馈发布者，频率约 200 Hz。 |
+| 控制权 | 在 `kaiz` 环境读到唯一的代理发布者和 `owner=vla`。状态里夹爪命令缓存为空，网页检查 owner 使用的是 `owner` 字段。 |
+| 网页重启 | 旧网页仍在运行，tmux 新网页报运行锁占用。SSH 回环诊断也遇到代理返回的 HTTP 500，改为直接访问 `127.0.0.1:8780`。 |
+| 会话 | 一次后台查询返回旧水温会话。明确核对 `/api/state` 为 `water_ph attach` 后，owner 和 feedback 仍是 false。 |
+| 收发对比 | 网页订阅 QoS 与发布端兼容。两边都是 ROS 域 60。`ubuntu` 可看到端点，但读不到控制权和关节样本。`kaiz` 加载原工程驱动环境后收到 owner 和七个有限的关节值，夹爪反馈为 0.0021 m。 |
+| 同环境恢复 | 左侧底层保持运行；右侧用 `kaiz` 加载原驱动环境，从可读工作副本启动网页。当天的临时方案把 Python 和 HTML 拷入 `kaiz` 的临时可写目录。新版 launcher 支持独立的运行状态目录，可以保留网页代码在原发布目录。 |
+| 成功结果 | 操作者在正式 pH 页面确认 **控制权 VLA、关节反馈就绪、Reset 订阅就绪、Prompt 订阅就绪**。 |
+
+日志证明了账号和启动环境组合的差异。具体 DDS 配置差异尚未定位。仓库新增的整套 tmux 脚本将同一做法固化，仍需在下次现场冷启动复验。此前 `ubuntu` 副本的依赖复制、Piper/RealSense 安装前缀排查属于迁移历史；本次使用 `kaiz` 原环境恢复。
+
+## 接下来可直接做的事
+
+- 现存会话先按[操作手册](COLD_START.md)做只读检查。保留已运行进程和网页会话，除非操作者明确需要重启。
+- 若要验收 pH 实体执行，由现场人员按工位规程确认并启用动作模式，审核首条 Prompt，再记录客户端、代理和实物结果。网页四项就绪无需依赖 Verifier。
+- 单臂水温现场先核对服务端实际 checkpoint，选择 `--left-only-temperature` 并验证左臂状态；TDS 按任务独立验收。
+- 新主机迁移仍需能访问现场 ROS 工程、驱动安装、profile、硬件和模型服务。路径权限和数据传输见[登录与文件传输](ACCESS_AND_TRANSFER.md)。
+
+早期尝试迁移到 `ubuntu` 工作副本的驱动和依赖证据保留在[原交接版本](https://github.com/kayn6554-creator/piper-prompt-web-handoff/blob/e62f442121799ad59d51db5c7e867bcf8eb9099f/docs/HANDOFF.md)。

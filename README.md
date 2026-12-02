@@ -21,13 +21,13 @@ bash deployment/run_piper_prompt_web.bash --demo
 | 了解这次实际到了哪一步，下次从哪里接着做 | [交接状态与阻塞项](docs/HANDOFF.md) |
 | 给下一位工程师或 AI 直接开工 | [接手任务和验收记录](docs/TAKEOVER_CHECK.md) |
 
-截至 2026-12-02，本包源码可在离线模式运行。真机联调停在 **Piper 驱动版本和依赖确认**。现有证据还不足以确认左臂反馈模式，更没有完成从断电到浏览器控制的实机验收。
+2026-12-02，pH 左臂 feedback-only 现场复原到 **控制权 VLA、关节反馈就绪、Reset 订阅就绪、Prompt 订阅就绪**。在现有工位，按[操作手册](docs/COLD_START.md)登录后运行 `bash deployment/run_piper_ph_tmux.bash`。四项就绪确认了软件链路，实体 Prompt 执行和测量读数待验收。
 
 ## 任务与按钮
 
 | 任务 | 现场控制链路 | 网页的 VLA 启动入口 | 按钮 |
 | --- | --- | --- | --- |
-| 水温 | 双臂 | `run_ros2_temperature_vla_client.bash` | 2 整段，3–6 子步骤 |
+| 水温 | 支持左臂，默认沿用旧双臂入口 | 左臂用 `--left-only-temperature`，旧入口用 `run_ros2_temperature_vla_client.bash` | 2 整段，3–6 子步骤 |
 | pH | 左臂 | `run_ros2_vla_client.bash --left-only` | 2 整段，3–7 子步骤 |
 | TDS | 左臂 | `run_ros2_vla_client.bash --left-only` | 2 整段，3–7 子步骤 |
 
@@ -37,6 +37,7 @@ bash deployment/run_piper_prompt_web.bash --demo
 
 - `deployment/piper_prompt_web.html`  前端、连接状态、按钮和日志。
 - `deployment/piper_prompt_web.py`  本机 HTTP 服务，正式模式加载现有 `TaskControl`，支持接入或启动 VLA Client。
+- `deployment/run_piper_ph_tmux.bash`  现场 pH 反馈模式的一键启动。
 - `deployment/run_piper_prompt_web.bash`  网页入口，正式模式先加载现场 ROS 2 环境。
 - `deployment/copy_piper_project.py`  从可读的上游目录创建单独的工作副本。
 - `docs/`  面向操作者和接手者的手册。

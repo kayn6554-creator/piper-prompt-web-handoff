@@ -47,6 +47,9 @@ class PanelError(Exception):
 class Panel:
     def __init__(self, args):
         self.args = args
+        self.tasks = TASKS.copy()
+        if args.left_only_temperature:
+            self.tasks["water_temperature"] = ("水温", None, True, "run_ros2_vla_client.bash")
         self.lock = threading.RLock()
         self.log_lock = threading.Lock()
         self.logs = deque(maxlen=240)
@@ -78,6 +81,7 @@ class Panel:
         panel = self
 
         class WebControl(TaskControl):
+            manual_arm_keys = False
             last_error = None
 
             def command_event(self, event, key, **fields):
@@ -92,7 +96,7 @@ class Panel:
         self.rclpy = rclpy
         rclpy.init(args=[])
         self.executor = SingleThreadedExecutor()
-        for task, (_, profile, left_only, _) in TASKS.items():
+        for task, (_, profile, left_only, _) in self.tasks.items():
             node = Node(f"piper_prompt_web_{task}")
             try:
                 control = WebControl(node, task, ROOT / profile if profile else None, left_only=left_only)
@@ -142,7 +146,7 @@ class Panel:
                 "tasks": {
                     task: {"title": title, "left_only": left_only, "prompts": self.catalog(task),
                            "error": self.unavailable.get(task)}
-                    for task, (title, _, left_only, _) in TASKS.items()
+                    for task, (title, _, left_only, _) in self.tasks.items()
                 },
                 "token": self.token,
                 "logs": self.recent_logs(),
@@ -155,7 +159,7 @@ class Panel:
     def start(self, task, mode):
         if self.task is not None:
             raise PanelError("请先结束当前会话")
-        if not isinstance(task, str) or task not in TASKS or mode not in ("attach", "launch"):
+        if not isinstance(task, str) or task not in self.tasks or mode not in ("attach", "launch"):
             raise PanelError("请选择有效的任务和启动方式")
         if task in self.unavailable:
             raise PanelError(self.unavailable[task])
@@ -163,7 +167,7 @@ class Panel:
             control = self.controls[task]
             if control.node.count_subscribers(PROMPT_TOPIC):
                 raise PanelError("已发现 Prompt 订阅者，请选择接入现有客户端")
-            _, _, left_only, script = TASKS[task]
+            _, _, left_only, script = self.tasks[task]
             wrapper = ROOT / "deployment" / script
             if not wrapper.is_file():
                 raise PanelError(f"找不到 VLA 启动脚本 · {wrapper.name}")
@@ -178,7 +182,7 @@ class Panel:
             )
         self.task, self.mode, self.exit_code = task, mode, None
         self.session = secrets.token_urlsafe(16)
-        self.log("控制台", f"打开 {TASKS[task][0]} 会话 · {'启动 VLA' if mode == 'launch' else '接入现有 VLA'}")
+        self.log("控制台", f"打开 {self.tasks[task][0]} 会话 · {'启动 VLA' if mode == 'launch' else '接入现有 VLA'}")
         if self.process is not None:
             self.reader = threading.Thread(target=self.read_client_log, args=(self.process,), daemon=True)
             self.reader.start()
@@ -229,7 +233,7 @@ class Panel:
         if self.reader is not None:
             self.reader.join(timeout=1)
         if self.task is not None:
-            self.log("控制台", f"结束 {TASKS[self.task][0]} 会话")
+            self.log("控制台", f"结束 {self.tasks[self.task][0]} 会话")
         self.process = self.reader = self.task = self.mode = self.exit_code = self.session = None
 
     def close(self):
@@ -327,6 +331,10 @@ def main():
     parser.add_argument("--server-host", default="172.16.11.115")
     parser.add_argument("--server-port", type=int, default=5699)
     parser.add_argument("--demo", action="store_true", help="Start the panel without importing ROS or launching processes")
+    parser.add_argument(
+        "--left-only-temperature", action="store_true",
+        help="Use the left-arm controller and VLA client for water temperature",
+    )
     args = parser.parse_args()
     if not 1 <= args.port <= 65535 or not 1 <= args.server_port <= 65535:
         parser.error("ports must be between 1 and 65535")
@@ -336,8 +344,9 @@ def main():
         return
     if any(path.is_relative_to(Path("/home/kaiz")) for path in (ROOT, DEPLOYMENT)):
         parser.error("Run the web panel and its working copy outside /home/kaiz")
-    lock_path = DEPLOYMENT.parent / ".piper-state" / "piper_prompt_web.lock"
-    lock_path.parent.mkdir(exist_ok=True)
+    state_dir = Path(os.environ.get("PIPER_WEB_STATE_DIR", DEPLOYMENT.parent / ".piper-state"))
+    state_dir.mkdir(parents=True, exist_ok=True)
+    lock_path = state_dir / "piper_prompt_web.lock"
     with lock_path.open("a") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)

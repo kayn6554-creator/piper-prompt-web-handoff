@@ -24,10 +24,18 @@ if "$load_ros"; then
             printf 'Choose a working copy outside /home/kaiz.\n' >&2
             exit 1 ;;
     esac
-    cd "$project_root"
+    if [[ -n "${PIPER_ROS2_DRIVER_ROOT:-}" ]]; then
+        cd "$PIPER_ROS2_DRIVER_ROOT"
+        source deployment/source_ros2_drivers.bash
+        cd "$project_root"
+    else
+        cd "$project_root"
+        source deployment/source_ros2_environment.bash
+        source /opt/ros/humble/setup.bash
+    fi
     export PIPER_MEASUREMENT_ROOT="$project_root"
-    export ROS_LOG_DIR="$web_root/.piper-state/ros-log"
-    source deployment/source_ros2_environment.bash
-    source /opt/ros/humble/setup.bash
+    export PIPER_WEB_STATE_DIR="${PIPER_WEB_STATE_DIR:-$web_root/.piper-state}"
+    export ROS_LOG_DIR="$PIPER_WEB_STATE_DIR/ros-log"
+    mkdir -p "$ROS_LOG_DIR"
 fi
 exec "${CONTROL_PYTHON:-/usr/bin/python3}" -u "$web_dir/piper_prompt_web.py" "${launch_args[@]}"
