@@ -41,6 +41,10 @@ select{width:100%;padding:7px 10px}
 .health span{padding:8px 9px;border:1px solid var(--line);border-radius:6px;font-size:12px;color:var(--muted)}
 .health span strong{display:block;margin-top:4px;color:var(--warn);font-weight:600}
 .health span[data-ready="true"] strong{color:var(--mint)}
+.driver-panel[hidden]{display:none}
+.driver-panel{display:grid;gap:8px;margin-top:16px}
+.driver-panel .controls{margin:0}
+#driver-status{line-height:1.45;overflow-wrap:anywhere}
 .controls{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:16px}
 .prompts{display:grid;gap:8px}
 .prompt{display:grid;grid-template-columns:28px 1fr;align-items:center;gap:10px;width:100%;text-align:left;line-height:1.4;padding:10px}
@@ -73,12 +77,20 @@ kbd{font:13px ui-monospace,monospace;text-align:center;padding:3px 0;border-radi
         </select></div>
         <button id="start" class="primary" disabled>打开会话</button>
       </div>
+      <div class="driver-panel" id="ph-driver" hidden>
+        <p class="meta" id="driver-status" role="status"></p>
+        <div class="controls">
+          <button id="driver-feedback" disabled>反馈模式</button>
+          <button id="driver-motion" class="danger" disabled>动作模式</button>
+        </div>
+      </div>
       <div class="health" aria-label="ROS 2 连接状态" id="health">
         <span id="owner">控制权<strong>—</strong></span>
         <span id="feedback">关节反馈<strong>—</strong></span>
         <span id="proxy">Reset 订阅<strong>—</strong></span>
         <span id="client">Prompt 订阅<strong>—</strong></span>
       </div>
+      <p id="task-sequence" class="hint" hidden>完成当前任务后，结束会话并选择下一项。左臂驱动可以继续运行。</p>
       <p id="notice" class="hint" role="status" hidden></p>
     </div>
   </section>
@@ -87,11 +99,12 @@ kbd{font:13px ui-monospace,monospace;text-align:center;padding:3px 0;border-radi
       <div class="card-top"><h2 id="prompt-heading">操作指令</h2></div>
       <div class="card-body">
         <div class="controls">
-          <button id="hold" disabled>0 · 保持当前位置</button>
+          <button id="hold" aria-keyshortcuts="0" aria-describedby="hold-hint" disabled>0 · 请求保持当前位置</button>
           <button id="home" disabled>1 · 回到 Home</button>
           <button id="stop" class="danger" disabled>结束会话</button>
         </div>
         <div id="prompts" class="prompts"></div>
+        <p class="hint" id="hold-hint">网页获得焦点时，按 0 请求保持。紧急情况请使用工位硬件急停。</p>
         <p class="hint" id="prompt-hint">2 发送整段任务。3 起逐步发送，现场确认后再发送下一步。</p>
       </div>
     </section>
@@ -129,7 +142,19 @@ function render() {
   const locked = offline || busy;
   taskSelect.disabled = locked || active;
   modeSelect.disabled = locked || active;
-  byId("start").disabled = locked || active || Boolean(selected.error);
+  const driver = state.ph_driver;
+  byId("ph-driver").hidden = !driver;
+  byId("task-sequence").hidden = !driver;
+  if (driver) {
+    if (!active) modeSelect.value = "launch";
+    modeSelect.disabled = true;
+    byId("driver-status").textContent = {
+      feedback: "左臂配置：反馈模式", motion: "左臂配置：动作模式"
+    }[driver.mode] || "网页尚未启动左臂驱动";
+    byId("driver-feedback").disabled = locked || !driver.can_switch || driver.mode === "feedback";
+    byId("driver-motion").disabled = locked || !driver.can_switch || driver.mode === "motion";
+  }
+  byId("start").disabled = locked || active || Boolean(selected.error) || Boolean(driver && driver.mode !== "motion");
   byId("stop").disabled = locked || !active;
   byId("hold").disabled = locked || !canMove;
   byId("home").disabled = locked || !canMove;
@@ -146,7 +171,7 @@ function render() {
     item.dataset.ready = String(Boolean(available));
     item.querySelector("strong").textContent = id === "client" && state.client_exit !== null
       ? "退出码 " + state.client_exit
-      : !active ? "—" : available ? (id === "owner" ? "VLA" : "就绪") : "等待";
+      : !active && !driver ? "—" : available ? (id === "owner" ? "VLA" : "就绪") : "等待";
   }
 
   const signature = JSON.stringify(selected.prompts);
@@ -229,7 +254,23 @@ async function action(route, fields) {
 
 taskSelect.addEventListener("change", render);
 byId("start").addEventListener("click", () => action("start", {mode: modeSelect.value}));
-byId("hold").addEventListener("click", () => action("send", {key: "0"}));
+byId("driver-feedback").addEventListener("click", () => action("driver", {mode: "feedback"}));
+byId("driver-motion").addEventListener("click", () => {
+  if (confirm("动作模式会使能左臂。确认人员已离开工作区，现场操作者可触及硬件急停。")) {
+    action("driver", {mode: "motion", confirmed: true});
+  }
+});
+const holdButton = byId("hold");
+holdButton.addEventListener("click", () => action("send", {key: "0"}));
+window.addEventListener("keydown", (event) => {
+  if (event.key !== "0" || event.repeat || event.isComposing
+      || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+  if (event.target instanceof Element
+      && event.target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])')) return;
+  if (holdButton.disabled) return;
+  event.preventDefault();
+  holdButton.click();
+});
 byId("home").addEventListener("click", () => {
   if (confirm("执行 Home 会移动当前控制的机械臂。确认工作区清空后继续。")) action("send", {key: "1"});
 });

@@ -8,7 +8,9 @@
 | Piper 主机 | SSH 进入 `ubuntu@192.168.1.60` 后 | 读取现场配置，在 `/home/panhe/piper-prompt-web` 运行网页和工作副本。 |
 | 现场管理员 | 持有已授权的 `kaiz` 权限或能导出所需文件的同事 | 协助只读导出和确认硬件环境。推理机的授权也由现场确认。 |
 
-已验证的入口是 `ubuntu@192.168.1.60`。虽然 `ubuntu` 能进入目标机器，也能进入已授权的目录，但目录可进入、文件可读取、切换用户、使用 sudo 是不同的权限。这个会话实际验证过 `ubuntu` 能在 `/home/panhe/piper-prompt-web` 工作，能用 `sudo -n -u kaiz tar` 导出 Python 依赖，并用 `sudo -n -u kaiz bash -c` 查看 RealSense 安装目录。普通 `ubuntu` 直接读三个原始依赖路径的检查失败。没有验证可以直接 `ssh kaiz@192.168.1.60`、取得 `kaiz` 通用 shell、登录 `panhe` 或在原目录写入。正常流程全程使用 `ubuntu` 登录。维护范围是 `/home/panhe` 下的副本，上游目录仅用于已授权的只读检查与导出。
+已验证的 SSH 入口是 `ubuntu@192.168.1.60`。该账号可维护 `/home/panhe/piper-prompt-web`，直接进入原项目时报权限错误。用交互式 `sudo -H -u kaiz bash` 可进入原项目并运行现场脚本。本次通过同一方式让网页以 `kaiz` 加载原工程驱动环境。
+
+发布文件和工作副本留在 `/home/panhe/piper-prompt-web`，需对 `kaiz` 可读，父目录需可遍历。原工程用于按上游手册运行设备。按[操作手册](COLD_START.md)运行。
 
 ## 1. 从本机登录
 
@@ -31,7 +33,19 @@ test -r /home/kaiz/ros2_ws/measurement-tools/deployment/ros2_task_control.py \
 
 预期用户名是 `ubuntu`。如果 `/home/panhe` 不可写，由管理员提供可写目录或授权，随后同步修改下文路径。
 
-## 2. 上传并解压本包
+## 2. 上传并解压
+
+GitHub 下载的 ZIP 可以先在本机解压，保留其版本目录。新安装可以把该目录下的 `deployment/`、`docs/` 和 `README.md` 放进部署根目录。已有部署时，更新仓库跟踪的文件，保留主机上的 `measurement-tools/`、profile 和运行目录。
+
+已有部署且拿到本版仓库后，可在 Windows PowerShell 从该版本目录更新本次改动的文件：
+
+```powershell
+scp .\README.md ubuntu@192.168.1.60:/home/panhe/piper-prompt-web/
+scp .\deployment\run_piper_ph_tmux.bash .\deployment\run_piper_prompt_web.bash .\deployment\piper_prompt_web.py .\deployment\piper_prompt_web.html .\deployment\PIPER_PROMPT_WEB.md ubuntu@192.168.1.60:/home/panhe/piper-prompt-web/deployment/
+scp .\docs\COLD_START.md .\docs\HANDOFF.md .\docs\TAKEOVER_CHECK.md .\docs\ACCESS_AND_TRANSFER.md ubuntu@192.168.1.60:/home/panhe/piper-prompt-web/docs/
+```
+
+下面的解压命令适用于旧交接 ZIP，文件名和顶层目录与 GitHub ZIP 可能不同。
 
 在本机 PowerShell 打开 ZIP 所在目录，然后执行：
 
